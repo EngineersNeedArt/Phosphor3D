@@ -7,6 +7,16 @@ Experimenting with writing 80's era 3D rendering code but in Javascript and with
 You can try it out, such as it is, <a href="https://engineersneedart.com/Phosphor3DTest/" target="_blank">here</a>. The arrow keys let you "drive" it. It's janky, if you drive it. If you want to reset it's location just refresh the page.
 </p>
 
+### Layout
+
+The library lives at the top level (`camera.js`, `matrix4.js`, `model3d.js`, `face.js`, `fps.js`). The `demo/` folder holds a small app that uses it: `index.html`, `main.js`, `phosphor.js` (the scene, controls and draw loop) and the JSON models in `demo/models/`.
+
+To run the demo locally, serve the repository root (ES modules don't load from `file://`) and open `http://localhost:8000/demo/`:
+
+```
+python3 -m http.server 8000 --bind 127.0.0.1
+```
+
 ### What
 
 When I was younger I picked up Radtke & Lampton's "Build Your Own Flight Sim in C++" — a book that walks the reader through creating a flight simulator from scratch. There are nearly no libraries used in the book. As an example, they even present how to write an implementation of Bresenham's algorithm for rasterizing a line to a pixel buffer. I had a Mac and not a PC so I had to make adjustments. I also did not know C++ so had to refactor the code to straight C. It was a fun project. I took a Calculus III college course not long after and all the work I had done with matrices, cross and dot products for the flight simulator paid off in spades and helped me ace the class.

@@ -1,12 +1,17 @@
 // phosphor.js
 
-import { Matrix4 } from './matrix4.js';
-import { Camera } from './camera.js';
-import { Face } from './face.js';
-import { Model3D } from './model3d.js';
-import { FPS } from './fps.js';
+import { Matrix4 } from '../matrix4.js';
+import { Camera } from '../camera.js';
+import { Face } from '../face.js';
+import { Model3D } from '../model3d.js';
+import { FPS } from '../fps.js';
 
 export class Phosphor {
+	// Background colors: sky fades from SKY_TOP down to SKY_HORIZON.
+	static SKY_TOP = 'black';
+	static SKY_HORIZON = 'rgb(255, 165, 0)';	// the phosphor orange used on the models
+	static GROUND = 'black';
+
 	constructor () {
 		this.canvas = null;
 		this.ctx = null;
@@ -156,6 +161,7 @@ export class Phosphor {
 		// don't draw" bug.
 		this.crawler.initFromJSONData(jsonData);
 		this.crawler.yRot = Math.PI / -2;
+		this.crawler.z += 50;
 	}
 	
 	initTread (jsonData) {
@@ -246,11 +252,31 @@ export class Phosphor {
 		}
 	}
 	
+	// Sky gradient above the horizon, solid ground below. The horizon sits at
+	// the vertical center of the canvas because the camera never pitches or
+	// rolls (camera yaw and position don't move a horizon at infinity). If the
+	// camera ever pitches or rolls, the horizon must be computed instead:
+	// project two horizontal directions (w = 0) through the camera's rotation
+	// and perspective, and draw this background aligned to that line.
+	_drawBackground () {
+		const width = this.canvas.width;
+		const height = this.canvas.height;
+		const horizonY = height / 2.0;
+
+		const sky = this.ctx.createLinearGradient (0, 0, 0, horizonY);
+		sky.addColorStop (0, Phosphor.SKY_TOP);
+		sky.addColorStop (1, Phosphor.SKY_HORIZON);
+		this.ctx.fillStyle = sky;
+		this.ctx.fillRect (0, 0, width, horizonY);
+
+		this.ctx.fillStyle = Phosphor.GROUND;
+		this.ctx.fillRect (0, horizonY, width, height - horizonY);
+	}
+
 	draw () {
-		this.ctx.fillStyle = 'black';
-		this.ctx.fillRect (0, 0, this.canvas.width, this.canvas.height);
+		this._drawBackground ();
 		this.ctx.lineJoin = "bevel";
-		
+
 		this.ctx.beginPath();
 		this.ctx.moveTo (0, this.canvas.height / 2.0);
 		this.ctx.lineTo (this.canvas.width, this.canvas.height / 2.0);
