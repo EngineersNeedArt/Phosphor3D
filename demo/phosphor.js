@@ -207,11 +207,6 @@ export class Phosphor {
 		this.loadPixieModel ('models/tread.json', this.initTread);
 	}
 	
-	_depthSort (polygons) {
-		// Sort polygons by depth in ascending order
-		polygons.sort((a, b) => a.depth - b.depth);
-	}
-	
 	_drawPolygon (polygon) {		
 		this.ctx.beginPath();
 		let vertex = polygon.vertices[0];
@@ -284,23 +279,12 @@ export class Phosphor {
 		this.ctx.strokeStyle = "rgb(255, 165, 0)";
 		this.ctx.stroke();
 
-		let polygons = [];
-		
 		this.camera.viewPortWidth = this.ctx.canvas.width;
 		this.camera.viewPortHeight = this.ctx.canvas.height;
 		
-		if ((this.crawler !== null) && (this.crawler !== undefined)) {
-			polygons.push.apply(polygons, this.crawler.transformedPolygons (this.camera));
-		}
-		
-		if ((this.treads !== null) && (this.treads !== undefined)) {
-			for (let t = 0; t < this.treads.length; t++) {
-				const oneTread = this.treads[t];
-				polygons.push.apply(polygons, oneTread.transformedPolygons (this.camera));
-			}
-		}
-		
-		this._depthSort (polygons);
+		// Back-to-front: each BSP model's faces in its tree's order, the models
+		// ordered by their centres' depth (see Model3D.orderedPolygons).
+		const polygons = Model3D.orderedPolygons ([this.crawler, ...this.treads], this.camera);
 		
 		if (polygons.length > 0) {
 			for (let p = 0; p < polygons.length; p++) {
