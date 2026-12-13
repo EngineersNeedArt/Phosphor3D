@@ -35,17 +35,17 @@ Stroke and fill properties are optional. Faces can have an optional "doublesided
 
 ### Results
 
-There's still something "not right" about the code. It turned out that the projection to 2D presented in Radtke & Lampton's book was pretty crude, causing significant distortion to any object not dead-center. Maybe a little too 80's for me. So with the help of our always-happy-to-please AI I was able to piece together projection code using a proper perspective matrix. But as I say, there are still issues I can't quite nail down.
-
-There is still some distortion that looks unnatural. Maybe a wide-angle FOV kind of fish-eye distortion? I didn't think my FOV was too wide, but perhaps it is still.
+There's still something "not right" about the code. It turned out that the projection to 2D presented in Radtke & Lampton's book was pretty crude, causing significant distortion to any object not dead-center. Maybe a little too 80's for me. So with the help of an LLM, I was able to piece together projection code using a proper perspective matrix. But as I say, there are still issues I can't quite nail down.
 
 There is no clipping when the camera enters an object (or indeed gets close at all). And objects behind the camera are rendered as well (upside down). So additional clipping, culling is still required.
 
-Still some depth sorting issues. Some of the treads on the sandcrawler, as an example, do not display in the correct order. They may be correct with regard to the depth sorting algorithm, just not correct according to reality. Likely I have to adjust the model itself to resolve these — break the treads down into smaller polygons perhaps. Or maybe the depth of the faces is being calculated incorrectly.
+Original issues that I had been having with the depth-sort were solved by having Claude implement a BSP tree. I'll let him describe the changes below. I was a little uncomfortable checking in code I had not written but have since become more comfortable with that idea over time. I did nonetheless add a git tag to indicate the last instance of the code before BSP was added.
+
+The following is how Claude describes the changes made:
 
 *Update:* models can now opt into a BSP tree in place of the depth sort, by adding `"bsp": true` to the model's JSON. The tree is built the first time the model is drawn and gives an exact back-to-front order from any viewpoint, cutting faces where it has to (the cut edges aren't stroked). To use it, a draw loop gets its polygons from `Model3D.orderedPolygons(models, camera)` and draws them in that order, without sorting them again. A model attached (through `parent`) to a BSP model is drawn inside that model's tree: each frame its faces are cut on the tree's planes, so the demo's treads sort exactly against the crawler's body even where they're sunk into it. Separate, unattached models are still ordered by their centres' depth. Faces must be flat (all vertices in one plane) for the order to be exact; a warning is logged for any that aren't. The code is in `drawOrder.js` (connecting models to the tree) and `bsp.js` (the tree itself); `model3d.js` only hands off to them.
 
-For what it's worth though, I did add a fun feature when I ran into similar depth-sorting issue with the windows and rectangular hatch on the side of the sandcrawler. In order to fix some drawing issues where sometimes the surface the windows or hatch were "on" would draw last, covering them up, I introduced the notion of "sub-faces". I declare the window polygons, hatch polygons as "sub faces" of the larger polygons that they're a part of. The subfaces are not depth-sorted and instead drawn immediately after their "parent" faces are rendered. This guarantees they are always drawn on top of the larger surface.
+There is a feature I added to address an issue I ran into similar to the depth-sorting issue with the windows and rectangular hatch on the side of the sandcrawler. In order to fix drawing issues where sometimes the surface the windows or hatch were *on* would draw last (covering them up) I introduced the notion of "sub-faces". I declare the window polygons, hatch polygons as "sub faces" of the larger polygons that they're a part of. The subfaces are not depth-sorted and instead drawn immediately after their "parent" faces are rendered. This guarantees they are always drawn on top of the larger (parent) surface.
 
 
 ### Future
