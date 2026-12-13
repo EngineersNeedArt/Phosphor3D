@@ -2,7 +2,7 @@
 
 import { Matrix4 } from './matrix4.js';
 import { Face } from './face.js';
-import { BSPTree } from './bsp.js';
+import { orderedPolygons, bspPolygons } from './drawOrder.js';
 
 export class Model3D {
 	x = 0;
@@ -16,10 +16,10 @@ export class Model3D {
 	fill = null;
 	parent = null;
 	// When true, the model's faces are drawn in the order given by a BSP tree
-	// (see bsp.js) instead of being depth-sorted: exact, at the cost of building
-	// the tree once. Turn on with "bsp": true in the model's JSON or by setting it.
-	// The tree is built from the vertices and faces the first time the model is
-	// drawn; call invalidateBSP() if you change them after that.
+	// instead of being depth-sorted: exact from any viewpoint, for faces that are
+	// flat. Turn on with "bsp": true in the model's JSON, or by setting it. The
+	// tree is built the first time the model is drawn; call invalidateBSP() if you
+	// change its vertices or faces after that. See drawOrder.js.
 	bsp = false;
 	
 	constructor() {
@@ -57,7 +57,13 @@ export class Model3D {
 	}
 	
 	invalidateBSP () {
-		this._bspTree = null;
+		this._bspTree = null;	// built and cached by drawOrder.js
+	}
+	
+	// All the models' polygons in back-to-front drawing order: what a draw loop
+	// should draw. See drawOrder.js.
+	static orderedPolygons (models, camera) {
+		return orderedPolygons (models, camera);
 	}
 	
 	_wrapAngle(angle) {
@@ -142,249 +148,9 @@ export class Model3D {
 		return camera.projectViewPoints(viewPoints);
 	}
 	
-	// The model's faces, faces2 and subfaces as polygon records for BSPTree. A face's
-	// planeId is its index among faces then faces2 (the numbering subfaces' "parent"
-	// uses); a subface shares its parent's.
-	_bspPolygons () {
-		const record = (indices, hiddenEdges, extra) => {
-			// Faces repeat the first vertex to close the outline; one that doesn't
-			// leaves its closing edge unstroked.
-			const closed = indices.length > 2 && indices[0] === indices[indices.length - 1];
-			const ring = closed ? indices.slice (0, -1) : indices.slice ();
-			const hidden = ring.map ((_, i) => (!closed && i === ring.length - 1) || (hiddenEdges?.includes (i) ?? false));
-			return { ring, hidden, indices, ...extra };
-		};
-		const polygons = [];
-		this.faces.forEach ((indices, f) => {
-			polygons.push (record (indices, null, { planeId: f, face: {}, plain: true }));
-		});
-		this.faces2.forEach ((entry, f) => {
-			polygons.push (record (entry.vertices, entry.hiddenEdges, {
-				planeId: this.faces.length + f,
-				face: entry,
-				billboard: !!entry.billboard,
-			}));
-		});
-		for (const entry of this.subfaces ?? []) {
-			polygons.push (record (entry.vertices, entry.hiddenEdges, {
-				planeId: entry.parent,
-				face: entry,
-				subface: true,
-			}));
-		}
-		return polygons;
-	}
-
-	// The camera's position in model space: the view-space origin, taken back
-	// through the inverse of the model-to-view transform.
-	_eyeInModelSpace (camera) {
-		const m = this._viewMatrix (camera);
-		m.invert ();
-		const e = m.elements;
-		return [e[12] / e[15], e[13] / e[15], e[14] / e[15]];
-	}
-
-	// A Face to draw for one of the tree's polygon records, or null if it can't be
-	// projected. `projected` holds the tree's vertices, projected.
-	_faceFromRecord (p, projected, camera, viewMatrix) {
-		const polygon = new Face();
-		if (p.billboard) {
-			polygon.vertices = this._billboardVertices (p.indices, viewMatrix (), camera);
-			if (!polygon.vertices.every (vertex => vertex[3])) {
-				return null;
-			}
-			polygon.hiddenEdges = p.face.hiddenEdges ?? null;
-		} else {
-			if (!p.ring.every (i => projected[i][3])) {
-				return null;
-			}
-			polygon.vertices = [...p.ring, p.ring[0]].map (i => projected[i]);
-			polygon.hiddenEdges = Model3D._hiddenEdges (p.hidden);
-		}
-		// The tree already left out faces turned away from the camera.
-		polygon.doublesided = true;
-		polygon.fill = p.plain ? this.fill : this._faceColor (p.face, 'fill');
-		polygon.stroke = p.plain ? this.stroke : this._faceColor (p.face, 'stroke');
-		polygon.computeAverageDepth ();
-		return polygon;
-	}
-	
-	// Per-edge hidden flags to Face.hiddenEdges (positions in a closed outline).
-	static _hiddenEdges (hidden) {
-		const positions = [];
-		hidden.forEach ((h, i) => h && positions.push (i));
-		return positions.length ? positions : null;
-	}
-	
-	// This model's visible faces in its own tree's back-to-front order, given in
-	// another model's space, ready to be drawn inside that model's tree (see
-	// BSPTree.ordered). A model drawn this way gets a tree even if `bsp` is off.
-	_piecesIn (host, camera) {
-		this._bspTree ??= new BSPTree (this.vertices, this._bspPolygons ());
-		const tree = this._bspTree;
-		const m = this.localMatrix();
-		const inverse = host.localMatrix();
-		inverse.invert();
-		m.multiplyMatrix (inverse);
-		const e = m.elements;
-		const toHost = ([x, y, z]) => {
-			const w = e[3] * x + e[7] * y + e[11] * z + e[15];
-			return [
-				(e[0] * x + e[4] * y + e[8] * z + e[12]) / w,
-				(e[1] * x + e[5] * y + e[9] * z + e[13]) / w,
-				(e[2] * x + e[6] * y + e[10] * z + e[14]) / w,
-			];
-		};
-		let viewMatrix = null;
-		const view = () => (viewMatrix ??= this._viewMatrix (camera));
-		const pieces = [];
-		for (const p of tree.ordered (this._eyeInModelSpace (camera))) {
-			const style = {
-				fill: p.plain ? this.fill : this._faceColor (p.face, 'fill'),
-				stroke: p.plain ? this.stroke : this._faceColor (p.face, 'stroke'),
-			};
-			if (p.billboard) {
-				// Can't be cut (it turns to face the camera): placed by its centre.
-				const polygon = this._faceFromRecord (p, null, camera, view);
-				if (polygon) {
-					const center = [0, 0, 0];
-					for (const i of p.ring) {
-						for (let k = 0; k < 3; k++) center[k] += tree.vertices[i][k] / p.ring.length;
-					}
-					pieces.push ({ center: toHost (center), polygon });
-				}
-			} else {
-				pieces.push ({ points: p.ring.map (i => toHost (tree.vertices[i])), hidden: p.hidden, ...style });
-			}
-		}
-		return { center: toHost (this._center()), pieces };
-	}
-	
-	// `objects`: other models to draw among this model's faces, from _piecesIn.
-	_bspTransformedPolygons (camera, objects = []) {
-		this._bspTree ??= new BSPTree (this.vertices, this._bspPolygons ());
-		const tree = this._bspTree;
-		const ordered = tree.ordered (this._eyeInModelSpace (camera), objects);
-		
-		// Project the tree's vertices and the other models' (cut) faces' points together.
-		const points = tree.vertices.slice ();
-		for (const p of ordered) {
-			if (p.piece?.points) {
-				p.offset = points.length;
-				points.push (...p.piece.points.map (([x, y, z]) => [x, y, z, 1]));
-			}
-		}
-		const projected = camera.projectPoints (this.localMatrix(), points);
-		let viewMatrix = null;
-		const view = () => (viewMatrix ??= this._viewMatrix (camera));
-		
-		const polygons = [];
-		for (const p of ordered) {
-			if (!p.piece) {
-				const polygon = this._faceFromRecord (p, projected, camera, view);
-				if (polygon) polygons.push (polygon);
-			} else if (p.piece.polygon) {
-				polygons.push (p.piece.polygon);
-			} else {
-				const piece = p.piece;
-				const vertices = projected.slice (p.offset, p.offset + piece.points.length);
-				if (!vertices.every (vertex => vertex[3])) {
-					continue;
-				}
-				const polygon = new Face();
-				polygon.vertices = [...vertices, vertices[0]];
-				polygon.hiddenEdges = Model3D._hiddenEdges (piece.hidden);
-				polygon.doublesided = true;
-				polygon.fill = piece.fill;
-				polygon.stroke = piece.stroke;
-				polygon.computeAverageDepth ();
-				polygons.push (polygon);
-			}
-		}
-		return polygons;
-	}
-	
-	// The average of the model's vertices, in its own space.
-	_center () {
-		const center = [0, 0, 0];
-		for (const v of this.vertices) {
-			center[0] += v[0] / this.vertices.length;
-			center[1] += v[1] / this.vertices.length;
-			center[2] += v[2] / this.vertices.length;
-		}
-		return center;
-	}
-	
-	// Depth of the model's centre, on the same scale as Face.depth. Used to order
-	// whole models against each other.
-	centerDepth (camera) {
-		return camera.projectPoints (this.localMatrix(), [[...this._center(), 1]])[0][2];
-	}
-	
-	// All the models' polygons in back-to-front drawing order.
-	//
-	// A model attached (through `parent`, at any depth) to a BSP model in the list
-	// is drawn inside that model's tree: its faces are sent down the tree and cut on
-	// its planes like the tree's own, so they sort exactly against each of its
-	// faces -- even where the attached model is partly sunk into it, like the
-	// treads mounted into the crawler's body. Attached models get a tree of their
-	// own for their internal order, whether or not their `bsp` is set.
-	//
-	// What's left is ordered as before: a BSP model's faces stay together, in its
-	// tree's order, placed by the model's centre depth; other models' faces are
-	// depth-sorted individually. (Ordering separate models by their centres is
-	// only reliable for models that are well apart.)
-	static orderedPolygons (models, camera) {
-		const listed = new Set (models);
-		// The outermost BSP model in the list that this one is attached to.
-		const hostOf = model => {
-			let host = null;
-			for (let p = model.parent; p; p = p.parent) {
-				if (listed.has (p) && p.bsp) {
-					host = p;
-				}
-			}
-			return host;
-		};
-		const guests = new Map ();	// host -> the models attached to it
-		for (const model of models) {
-			const host = hostOf (model);
-			if (host) {
-				if (!guests.has (host)) guests.set (host, []);
-				guests.get (host).push (model);
-			}
-		}
-		// A BSP model's polygons in order, with the models attached to it drawn among them.
-		const polygonsOf = model => {
-			const objects = (guests.get (model) ?? [])
-				.filter (guest => guest.vertices.length)
-				.map (guest => guest._piecesIn (model, camera));
-			return model._bspTransformedPolygons (camera, objects);
-		};
-		
-		const items = [];
-		for (const model of models) {
-			if (hostOf (model)) {
-				continue;	// drawn with its host
-			}
-			if (model.bsp) {
-				const polygons = polygonsOf (model);
-				if (polygons.length) {
-					items.push ({ depth: model.centerDepth (camera), polygons });
-				}
-			} else {
-				for (const polygon of model.transformedPolygons (camera)) {
-					items.push ({ depth: polygon.depth, polygons: [polygon] });
-				}
-			}
-		}
-		items.sort ((a, b) => a.depth - b.depth);
-		return items.flatMap (item => item.polygons);
-	}
-
 	transformedPolygons (camera) {
 		if (this.bsp) {
-			return this._bspTransformedPolygons (camera);
+			return bspPolygons (this, camera);
 		}
 
 		// Project vertices.

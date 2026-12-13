@@ -40,9 +40,19 @@ export class BSPTree {
 		this.planes = new Map ();	// planeId -> { n: [x, y, z], d }
 		this.epsilon = BSPTree.EPSILON_SCALE * this._extent ();
 
+		// Faces that aren't flat, as { planeId, offset }: no single depth is right
+		// for such a face, so the order may be wrong around it.
+		this.warped = [];
 		for (const polygon of polygons) {
 			if (!polygon.billboard && !this.planes.has (polygon.planeId)) {
 				this.planes.set (polygon.planeId, BSPTree.planeOf (polygon.ring.map (i => this.vertices[i])));
+			}
+			if (!polygon.billboard && !polygon.subface) {
+				const plane = this.planes.get (polygon.planeId);
+				const offset = Math.max (...polygon.ring.map (i => Math.abs (BSPTree.side (plane, this.vertices[i]))));
+				if (offset > this.epsilon) {
+					this.warped.push ({ planeId: polygon.planeId, offset });
+				}
 			}
 		}
 		this.root = this._build (polygons);
